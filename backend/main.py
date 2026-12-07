@@ -6,16 +6,13 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from pypdf import PdfReader
 from io import BytesIO
 
-from contextlib import asynccontextmanager
-from database import Base, engine, SessionLocal
-from models import MatchResult
-
 import json
-
-from contextlib import asynccontextmanager
+from fastapi import Depends
 from sqlalchemy.orm import Session
+from accounts import database, optional_user, required_user, router
 from database import Base, engine, SessionLocal
-from models import MatchResult
+from models import MatchResult, SavedAnalysis
+
 Base.metadata.create_all(bind=engine)
 
 import traceback
@@ -25,6 +22,8 @@ app = FastAPI(
     version="1.0.0",
     description="Resume parsing and job matching API"
 )
+
+app.include_router(router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -97,46 +96,58 @@ class MatchRequest(BaseModel):
     resume_text: str = Field(min_length=1)
     job_description: str = Field(min_length=1)
 
-
+    revision_text: str | None = Field(default=None, min_length=1)
+    resume_name: str = Field(default="Resume", max_length=255)
+    revision_name: str = Field(default="Revised resume", max_length=255)
+    job_name: str = Field(default="Job description", max_length=255)
 
 
 @app.post("/match-resume")
-def match_resume_endpoint(request: MatchRequest):
-    db: Session = SessionLocal()
-
+def match_resume_endpoint(request: MatchRequest, user_id=Depends(optional_user), db: Session = Depends(database)):
     try:
-        result = match_resume(
-            request.resume_text,
-            request.job_description
-        )
-
-        record = MatchResult(
-            resume_text=request.resume_text,
-            job_description=request.job_description,
-            match_score=result["match_score"],
-            matched_skills=json.dumps(result["matched_skills"]),
-            missing_skills=json.dumps(result["missing_skills"])
-        )
-
-        db.add(record)
-        db.commit()
-        db.refresh(record)
-
-        return {
-            "id": record.id,
-            **result
-        }
-
+        result = match_resume(request.resume_text, request.job_description)
+        result.update(resume_name=request.resume_name, job_name=request.job_name)
+        if request.revision_text is not None:
+            revision = match_resume(request.revision_text, request.job_description)
+            revision["resume_name"] = request.revision_name
+            result["revision"] = revision
     except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(400, str(error))
+    record = MatchResult(resume_text=request.resume_text, job_description=request.job_description,
+                         match_score=result["match_score"], matched_skills=json.dumps(result["matched_skills"]),
+                         missing_skills=json.dumps(result["missing_skills"]))
+    db.add(record)
+    db.flush()
+    result["id"] = record.id
+    if user_id is not None:
+        db.add(SavedAnalysis(id=record.id, user_id=user_id,
+                             title=f"{request.resume_name} / {request.job_name}"[:200],
+                             report=json.dumps(result, ensure_ascii=False)))
+    db.commit()
+    return result
 
-    except Exception as error:
-        db.rollback()
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Matching failed: {str(error)}"
-        )
 
-    finally:
-        db.close()
+@app.get("/history")
+def list_history(user_id=Depends(required_user), db: Session = Depends(database)):
+    rows = db.query(SavedAnalysis.id, SavedAnalysis.title).filter_by(user_id=user_id).order_by(SavedAnalysis.id.desc())
+    return [{"id": row.id, "title": row.title} for row in rows]
+
+
+def owned_report(record_id, user_id, db):
+    report = db.query(SavedAnalysis).filter_by(id=record_id, user_id=user_id).first()
+    if report is None:
+        raise HTTPException(404, "Analysis not found.")
+    return report
+
+
+@app.get("/history/{record_id}")
+def get_history(record_id: int, user_id=Depends(required_user), db: Session = Depends(database)):
+    return json.loads(owned_report(record_id, user_id, db).report)
+
+
+@app.delete("/history/{record_id}", status_code=204)
+def delete_history(record_id: int, user_id=Depends(required_user), db: Session = Depends(database)):
+    db.delete(owned_report(record_id, user_id, db))
+    db.flush()
+    db.query(MatchResult).filter_by(id=record_id).delete()
+    db.commit()

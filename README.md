@@ -2,13 +2,13 @@
 **Note:** This README was created with the help of AI tools.
 ***
 
-AI Resume Matcher is a small web app that compares a resume with a job description. Upload both as PDFs, and the app extracts their text, calculates a similarity score, checks for supported skills, and gives suggestions for skills that were not found in the resume.
+AI Resume Matcher is a small web app that compares a resume with a job description. Upload a resume PDF and upload or paste the job description, and the app extracts their text, calculates a similarity score, checks for supported skills, and gives suggestions for skills that were not found in the resume.
 
 The project has a React and Vite frontend, a FastAPI backend, and a MySQL database for saving completed match results.
 
 ## What the app does
 
-1. You upload a resume PDF and a job description PDF.
+1. Upload a resume PDF and upload a job description PDF or paste the description. Optionally select a revised resume PDF for comparison.
 2. The backend extracts selectable text from each PDF.
 3. You choose **Analyze Resume Match**.
 4. The app compares the two texts and displays:
@@ -24,7 +24,7 @@ You can close the results window and reopen it with **View Matching Results**. E
 
 - The score is based on TF-IDF text vectors and cosine similarity. It is a text comparison, not a hiring decision or a guarantee that someone is qualified.
 - Skills are checked against a fixed list in `backend/matcher.py`. A skill that is not on that list will not appear in the matched or missing skills lists.
-- Skill detection looks for the skill name in the text. It does not understand context, synonyms, experience level, or whether a skill is used positively or negatively.
+- Skill detection matches whole skill names and listed aliases such as NodeJS and sklearn. It does not infer unlisted synonyms, context, experience level, or whether a skill is used positively or negatively.
 - Suggestions are general writing prompts. They are not proof that you have a skill. Only include experience you can honestly demonstrate.
 - The app extracts text from PDFs; it does not run OCR. Scanned or image-only PDFs may produce no usable text.
 - The uploaded PDF files are read for extraction and are not saved as files by the backend. When you run a match, the extracted resume and job-description text are saved in the configured database.
@@ -128,7 +128,7 @@ Open the local URL printed by Vite, normally `http://localhost:5173`.
 4. Select **Analyze Resume Match**.
 5. Review the score, skill lists, and suggestions. You can copy an individual suggestion or close and reopen the results.
 
-Both files must be PDFs. The backend rejects empty files, password-protected PDFs, and PDFs with no extractable text. There is no configured file-size limit in the app.
+Uploaded files must be PDFs. Pasted job descriptions accept plain text. The backend rejects empty files, password-protected PDFs, and PDFs with no extractable text. There is no configured file-size limit in the app.
 
 ## API overview
 
@@ -192,7 +192,7 @@ Use a PDF that allows text selection. Password-protected PDFs and image-only sca
 
 ### A skill is missing from the results
 
-Only skills listed in `backend/matcher.py` are checked. The current matcher also uses simple text matching, so alternate names and synonyms may not be recognized.
+Only skills listed in `backend/matcher.py` are checked. Alternate spellings must be listed in `SKILL_ALIASES` to be recognized.
 
 ## Development commands
 
@@ -212,3 +212,23 @@ uvicorn main:app --reload
 ```
 
 
+
+## Backend tests
+
+From the project root with the backend virtual environment activated, run:
+
+```bash
+cd backend
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests -v
+```
+
+The API tests save results in a temporary SQLite database.
+
+## Comparing versions and saving reports
+
+Select **Compare two resume versions** to analyze an original and a revised PDF against one job description. Switch between versions in the report to inspect skill coverage, recommendations and the source excerpt for each matched skill. The comparison summarizes gained and lost job skills and the change in text similarity in percentage points.
+
+Use **Print / save PDF** to open a print-friendly report. Select **Save as PDF** in the browser print dialog. A comparison export includes both versions.
+
+Open **Sign in for private history** and choose **New account** before running analyses you want to reopen or delete. Sessions last up to one day. Guest analyses and records created before accounts were added have no owner and cannot be retrieved through history. The backend creates separate account, session and history tables alongside the existing results table.

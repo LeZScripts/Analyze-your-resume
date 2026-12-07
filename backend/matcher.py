@@ -1,3 +1,4 @@
+import re
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -50,15 +51,23 @@ SUGGESTIONS = {
 }
 
 
+SKILL_ALIASES = {
+    "node.js": ("nodejs", "node js"),
+    "react": ("reactjs", "react.js"),
+    "scikit-learn": ("sklearn", "scikit learn"),
+    "rest api": ("rest apis", "restful api", "restful apis"),
+}
+
+SKILL_PATTERNS = {}
+for skill in SKILLS:
+    names = (skill, *SKILL_ALIASES.get(skill, ()))
+    alternatives = "|".join(re.escape(name) for name in names)
+    SKILL_PATTERNS[skill] = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
+
+
 def extract_skills(text):
-    text_lower = text.lower()
-    found = []
-
-    for skill in SKILLS:
-        if skill in text_lower:
-            found.append(skill)
-
-    return found
+    normalized = " ".join(text.split())
+    return [skill for skill, pattern in SKILL_PATTERNS.items() if pattern.search(normalized)]
 
 
 def match_resume(resume_text, job_description):
@@ -95,6 +104,15 @@ def match_resume(resume_text, job_description):
     matched_skills = sorted(resume_skills & job_skills)
     missing_skills = sorted(job_skills - resume_skills)
 
+    # Split on sentence ends, retaining dots inside names such as Node.js.
+    sentences = re.split(r"(?<=[.!?])\s+|[•●]", " ".join(resume_text.split()))
+    evidence = {}
+    for skill in matched_skills:
+        for sentence in sentences:
+            if SKILL_PATTERNS[skill].search(sentence):
+                evidence[skill] = sentence.strip()
+                break
+
     recommendations = []
 
     for skill in missing_skills:
@@ -114,6 +132,7 @@ def match_resume(resume_text, job_description):
     return {
         "match_score": round(float(score), 2),
         "matched_skills": matched_skills,
+        "evidence": evidence,
         "missing_skills": missing_skills,
         "recommendations": recommendations
     }

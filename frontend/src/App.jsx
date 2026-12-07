@@ -1,6 +1,8 @@
 
-import { useEffect, useState } from "react";
-import axios from "axios";
+import { useEffect, useRef, useState } from "react";
+import AccountPanel from "./AccountPanel";
+import { api, sessionInfo } from "./api";
+import { changes, printReport } from "./ReportExport";
 import {
   FileText,
   Briefcase,
@@ -8,153 +10,113 @@ import {
   LoaderCircle,
   Upload,
   CheckCircle2,
-  FileCheck2,
+  Layers,
+  Copy,
+  ArrowRight,
   X,
 } from "lucide-react";
 import "./App.css";
 
-const API_URL = "http://127.0.0.1:8000";
+
+
+function PdfPanel({ id, title, icon, file, busy, disabled, message, text, onSelect }) {
+  return (
+    <section className="panel">
+      <div className="panel-heading">{icon}<h2>{title}</h2></div>
+      <label className="file-control">
+        <input id={id} type="file" accept=".pdf,application/pdf" disabled={disabled}
+          aria-label={`Choose ${title} PDF`} onChange={event => {
+            const selected = event.target.files?.[0];
+            if (selected) onSelect(selected);
+            event.target.value = "";
+          }} />
+        <span className="file-symbol">{busy ? <LoaderCircle className="spin" /> : text ? <CheckCircle2 /> : <Upload />}</span>
+        <strong>{file?.name || `Choose ${title.toLowerCase()} PDF`}</strong>
+        <small>{busy ? "Extracting text…" : file ? "Click to replace PDF" : "Browse files on your device"}</small>
+      </label>
+      <p className="file-note" role="status">{text ? `${message} · ${text.length.toLocaleString()} characters` : "Text-based PDF"}</p>
+    </section>
+  );
+}
 
 export default function App() {
-  // Resume upload state
-  const [file, setFile] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadMessage, setUploadMessage] = useState("");
-
-  // Job description upload state
-  const [jdFile, setJdFile] = useState(null);
-  const [jdUploading, setJdUploading] = useState(false);
-  const [jdUploadMessage, setJdUploadMessage] = useState("");
-
-  // Analysis state
-  const [resumeText, setResumeText] = useState("");
-  const [jobDescription, setJobDescription] = useState("");
-  const [result, setResult] = useState(null);
+  const [documents, setDocuments] = useState({});
+  const [paste, setPaste] = useState(false);
+  const [pastedText, setPastedText] = useState("");
+  const [compare, setCompare] = useState(false);
+  const [account, setAccount] = useState(sessionInfo);
+  const [report, setReport] = useState(null);
+  const [viewRevision, setViewRevision] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  const dialogRef = useRef(null);
+  const result = viewRevision && report?.revision ? report.revision : report;
+  const delta = report?.revision ? changes(report) : null;
+  const jd = paste ? pastedText.trim() : documents.jd?.text;
+  const inputs = [documents.resume?.text, jd];
+  if (compare) inputs.push(documents.revision?.text);
+  const ready = inputs.filter(Boolean).length;
+  const uploading = Object.values(documents).some(doc => doc.busy);
 
-  // Automatically upload and extract either PDF
-  async function uploadPdf(selectedFile, type) {
-    if (!selectedFile) return;
+  function openReport(data) {
+    setViewRevision(false);
+    setReport(data);
+    setCopyStatus("");
+    setShowResults(true);
+  }
 
-    const isResume = type === "resume";
-
-    if (isResume) {
-      setFile(selectedFile);
-      setUploading(true);
-      setUploadMessage("");
-      setResumeText("");
-    } else {
-      setJdFile(selectedFile);
-      setJdUploading(true);
-      setJdUploadMessage("");
-      setJobDescription("");
+  async function uploadPdf(file, key) {
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setError("Please select a PDF file.");
+      return;
     }
-
     setError("");
-    setResult(null);
-    setShowResults(false);
-
-    const formData = new FormData();
-    formData.append("file", selectedFile);
-
+    setReport(null);
+    setDocuments(prev => ({ ...prev, [key]: { file, busy: true } }));
+    const body = new FormData();
+    body.append("file", file);
     try {
-      const response = await axios.post(
-        `${API_URL}/upload-resume`,
-        formData
-      );
-
-      const extractedText = response.data.extracted_text;
-
-      if (!extractedText?.trim()) {
-        setError(
-          `No text could be extracted from ${
-            isResume ? "your resume" : "the job description"
-          }. Try a text-based PDF.`
-        );
-        return;
-      }
-
-      if (isResume) {
-        setResumeText(extractedText);
-        setUploadMessage(
-          `Resume ready: ${response.data.filename}`
-        );
-      } else {
-        setJobDescription(extractedText);
-        setJdUploadMessage(
-          `Job description ready: ${response.data.filename}`
-        );
-      }
+      const {data} = await api.post("/upload-resume", body);
+      if (!data.extracted_text?.trim()) throw new Error("No text could be extracted from this PDF.");
+      setDocuments(prev => ({ ...prev, [key]: { file, text: data.extracted_text } }));
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          `Failed to upload ${
-            isResume ? "resume" : "job description"
-          }. Check that the backend is running.`
-      );
-    } finally {
-      if (isResume) {
-        setUploading(false);
-      } else {
-        setJdUploading(false);
-      }
+      setError(err.response?.data?.detail || err.message);
+      setDocuments(prev => ({ ...prev, [key]: { file } }));
     }
   }
 
-  // Analyze resume against the job description
+  function pdfPanel(key, title, icon) {
+    const doc = documents[key] || {};
+    return <PdfPanel id={key + "-file"} title={title} icon={icon} file={doc.file} busy={doc.busy}
+      disabled={loading || doc.busy} text={doc.text} message="Ready" onSelect={file => uploadPdf(file, key)} />;
+  }
+
   async function handleMatch(event) {
     event.preventDefault();
-
-    if (uploading || jdUploading) {
-      setError("Please wait for both PDF uploads to finish.");
-      return;
-    }
-
-    if (!resumeText.trim() || !jobDescription.trim()) {
-      setError(
-        "Please select both your resume PDF and job description PDF."
-      );
-      return;
-    }
-
+    if (ready !== inputs.length || uploading || loading) return;
     setLoading(true);
     setError("");
-    setResult(null);
-    setShowResults(false);
-
     try {
-      const response = await axios.post(
-        `${API_URL}/match-resume`,
-        {
-          resume_text: resumeText,
-          job_description: jobDescription,
-        }
-      );
-
-      setResult(response.data);
-      setShowResults(true);
+      const {data} = await api.post("/match-resume", {
+        resume_text: documents.resume.text, resume_name: documents.resume.file.name,
+        job_description: jd, job_name: paste ? "Pasted job description" : documents.jd.file.name,
+        ...(compare && {revision_text: documents.revision.text, revision_name: documents.revision.file.name}),
+      });
+      openReport(data);
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          "Could not analyze the documents. Check that FastAPI is running."
-      );
+      setError(err.response?.data?.detail || "Could not analyze these documents.");
     } finally {
       setLoading(false);
     }
   }
 
-  // Close the results popup with Escape.
   useEffect(() => {
     if (!showResults) return;
-
-    function handleEscape(event) {
-      if (event.key === "Escape") setShowResults(false);
-    }
-
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
   }, [showResults]);
 
   // Copy a recommendation to the clipboard
@@ -167,460 +129,109 @@ export default function App() {
 
     try {
       await navigator.clipboard.writeText(text);
+      setCopyStatus(`Copied the ${item.skill} suggestion.`);
     } catch {
-      setError(
+      setCopyStatus(
         "Could not copy the suggestion. Check your browser clipboard permissions."
       );
     }
   }
 
+  const matched = result?.matched_skills || [];
+  const missing = result?.missing_skills || [];
+  const total = matched.length + missing.length;
+  const score = Number(result?.match_score) || 0;
+
   return (
     <main className="page">
-      {/* Compact intro: keep uploads at the top of the page */}
-      <section className="page-intro">
-        <h1>Analyze your resume</h1>
-        <p>
-          Upload your resume and a job description to compare skills
-          and get tailored recommendations.
-        </p>
-      </section>
-
-      {/* PDF upload workspace */}
-      <form className="workspace" onSubmit={handleMatch}>
-        {/* Resume upload */}
-        <section className="panel">
-          <div className="panel-heading">
-            <span className="heading-icon">
-              <FileText size={19} />
-            </span>
-
-            <div>
-              <h2>Your Resume</h2>
-              <p>Upload your resume in PDF format</p>
-            </div>
-          </div>
-
-          <label
-            htmlFor="resume-file"
-            className="upload-label"
-          >
-            <Upload size={18} />
-            Choose Resume PDF
-          </label>
-
-          <div className="upload-form">
-            <input
-              id="resume-file"
-              type="file"
-              accept=".pdf,application/pdf"
-              disabled={uploading || loading}
-              onChange={(event) => {
-                const selectedFile =
-                  event.target.files?.[0];
-
-                if (selectedFile) {
-                  if (
-                    selectedFile.type !== "application/pdf" &&
-                    !selectedFile.name.toLowerCase().endsWith(".pdf")
-                  ) {
-                    setError("Please select a PDF file.");
-                    event.target.value = "";
-                    return;
-                  }
-
-                  uploadPdf(selectedFile, "resume");
-                }
-
-                event.target.value = "";
-              }}
-            />
-
-            {file && (
-              <div className="file-info">
-                <FileCheck2 size={19} />
-
-                <div className="file-details">
-                  <span className="file-name">
-                    {file.name}
-                  </span>
-
-                  <span className="file-status">
-                    {uploading
-                      ? "Extracting resume text..."
-                      : uploadMessage || "Selected resume"}
-                  </span>
-                </div>
-
-                {!uploading && resumeText && (
-                  <CheckCircle2
-                    size={19}
-                    className="success-icon"
-                  />
-                )}
-              </div>
-            )}
-
-            {!file && (
-              <p className="upload-hint">
-                Choose a PDF from your device. Text is extracted
-                automatically.
-              </p>
-            )}
-
-            {uploading && (
-              <p className="field-note">
-                <LoaderCircle
-                  size={14}
-                  className="spin"
-                />{" "}
-                Uploading and extracting resume...
-              </p>
-            )}
-          </div>
-
-          {resumeText && !uploading && (
-            <div className="extraction-info">
-              <CheckCircle2 size={16} />
-              Resume extracted successfully
-              <span>{resumeText.length.toLocaleString()} characters</span>
-            </div>
-          )}
+      <header className="masthead">
+        <span className="brand-mark"><Layers size={23} /></span>
+        Resume Matcher
+      </header>
+      <div className="content">
+        <section className="intro">
+          <div><h1>Analyze your resume</h1>
+          <p>Compare your resume with a job description to see where your skills match and what to highlight.</p></div>
+          <div className="document-art" aria-hidden="true"><FileText /><Briefcase /></div>
         </section>
-
-        {/* Job description upload */}
-        <section className="panel">
-          <div className="panel-heading">
-            <span className="heading-icon">
-              <Briefcase size={19} />
-            </span>
-
-            <div>
-              <h2>Job Description</h2>
-              <p>Upload the job description in PDF format</p>
-            </div>
+        <fieldset disabled={loading || uploading} className="account-controls"><AccountPanel account={account} latestId={report?.id} onOpen={openReport}
+          onAccount={value => { setAccount(value); setReport(null); setShowResults(false); setDocuments({}); setPastedText(""); }}
+          onDelete={id => { if (report?.id === id) setReport(null); }} /></fieldset>
+        <form className="workspace" onSubmit={handleMatch}>
+          <div className="options">
+            <label>Job description source <select disabled={loading || uploading} value={paste ? "paste" : "pdf"}
+              onChange={e => { setPaste(e.target.value === "paste"); setReport(null); }}>
+              <option value="pdf">Upload PDF</option><option value="paste">Paste text</option>
+            </select></label>
+            <label><input type="checkbox" checked={compare} disabled={loading || uploading}
+              onChange={e => { setCompare(e.target.checked); setReport(null); }} /> Compare two resume versions</label>
           </div>
-
-          <label
-            htmlFor="jd-file"
-            className="upload-label"
-          >
-            <Upload size={18} />
-            Choose Job Description PDF
-          </label>
-
-          <div className="upload-form">
-            <input
-              id="jd-file"
-              type="file"
-              accept=".pdf,application/pdf"
-              disabled={jdUploading || loading}
-              onChange={(event) => {
-                const selectedFile =
-                  event.target.files?.[0];
-
-                if (selectedFile) {
-                  if (
-                    selectedFile.type !== "application/pdf" &&
-                    !selectedFile.name.toLowerCase().endsWith(".pdf")
-                  ) {
-                    setError("Please select a PDF file.");
-                    event.target.value = "";
-                    return;
-                  }
-
-                  uploadPdf(selectedFile, "jd");
-                }
-
-                event.target.value = "";
-              }}
-            />
-
-            {jdFile && (
-              <div className="file-info">
-                <FileCheck2 size={19} />
-
-                <div className="file-details">
-                  <span className="file-name">
-                    {jdFile.name}
-                  </span>
-
-                  <span className="file-status">
-                    {jdUploading
-                      ? "Extracting job description..."
-                      : jdUploadMessage || "Selected job description"}
-                  </span>
-                </div>
-
-                {!jdUploading && jobDescription && (
-                  <CheckCircle2
-                    size={19}
-                    className="success-icon"
-                  />
-                )}
-              </div>
-            )}
-
-            {!jdFile && (
-              <p className="upload-hint">
-                Choose the job posting PDF. Its text will be
-                extracted automatically.
-              </p>
-            )}
-
-            {jdUploading && (
-              <p className="field-note">
-                <LoaderCircle
-                  size={14}
-                  className="spin"
-                />{" "}
-                Uploading and extracting job description...
-              </p>
-            )}
-          </div>
-
-          {jobDescription && !jdUploading && (
-            <div className="extraction-info">
-              <CheckCircle2 size={16} />
-              Job description extracted successfully
-              <span>
-                {jobDescription.length.toLocaleString()} characters
-              </span>
-            </div>
-          )}
-        </section>
-
-        {/* Analyze */}
-        <button
-          className="match-button"
-          type="submit"
-          disabled={
-            loading ||
-            uploading ||
-            jdUploading ||
-            !resumeText.trim() ||
-            !jobDescription.trim()
-          }
-        >
-          {loading ? (
-            <>
-              <LoaderCircle
-                className="spin"
-                size={18}
-              />
-              Analyzing documents...
-            </>
-          ) : (
-            <>
-              <Search size={18} />
-              Analyze Resume Match
-            </>
-          )}
-        </button>
-      </form>
-
-      {/* Errors */}
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-
-      {/* Reopen results after the popup has been closed */}
-      {result && !showResults && (
-        <button
-          type="button"
-          className="view-results-button"
-          onClick={() => setShowResults(true)}
-        >
-          <Search size={17} />
-          View Matching Results
-        </button>
-      )}
-
-      {/* Results popup */}
-      {result && showResults && (
-        <div
-          className="results-modal-backdrop"
-          role="presentation"
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 99999,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "24px",
-            background: "rgba(22, 21, 48, 0.68)",
-            backdropFilter: "blur(7px)",
-            overflowY: "auto",
-          }}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowResults(false);
-          }}
-        >
-          <section
-            className="results results-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="matching-results-title"
-            style={{
-              position: "relative",
-              width: "min(980px, 100%)",
-              maxHeight: "90vh",
-              margin: "auto",
-              padding: "30px",
-              overflowY: "auto",
-              borderRadius: "22px",
-              background: "#ffffff",
-              boxShadow: "0 28px 90px rgba(20, 18, 57, 0.35)",
-            }}
-          >
-            <button
-              type="button"
-              className="results-modal-close"
-              aria-label="Close matching results"
-              onClick={() => setShowResults(false)}
-            >
-              <X size={20} />
+          {pdfPanel("resume", compare ? "Original resume" : "Your resume", <FileText />)}
+          {paste ? <section className="panel"><label htmlFor="jd-paste"><h2>Job description</h2></label>
+            <textarea id="jd-paste" disabled={loading} value={pastedText} placeholder="Paste the job requirements here"
+              onChange={e => { setPastedText(e.target.value); setReport(null); }} /></section> : pdfPanel("jd", "Job description", <Briefcase />)}
+          {compare && pdfPanel("revision", "Revised resume", <FileText />)}
+          <div className="action-bar">
+            <span>{ready} of {inputs.length} inputs ready</span>
+            <button className="primary" disabled={loading || uploading || ready !== inputs.length}>
+              {loading ? <><LoaderCircle className="spin" /> Analyzing documents…</> : <>Analyze resume match <ArrowRight /></>}
             </button>
-          <span className="eyebrow">ANALYSIS COMPLETE</span>
-
-          <h2 id="matching-results-title">Your Matching Results</h2>
-
-          {/* Match score */}
-          <div className="score-card">
-            <div>
-              <p>Resume Match Score</p>
-
-              <strong>
-                {Number(result.match_score).toFixed(1)}%
-              </strong>
-
-              <p className="score-caption">
-                Text similarity between your resume and the JD
-              </p>
-            </div>
-
-            <div
-              className="score-ring"
-              style={{
-                "--score": `${Math.max(
-                  0,
-                  Math.min(
-                    100,
-                    Number(result.match_score) || 0
-                  )
-                )}%`,
-              }}
-            >
-              <span>
-                {Number(result.match_score).toFixed(0)}%
-              </span>
-            </div>
           </div>
-
-          {/* Skill comparison */}
-          <div className="skill-grid">
-            <div className="skill-card">
-              <h3>Matched Skills</h3>
-
-              {result.matched_skills?.length ? (
-                result.matched_skills.map((skill) => (
-                  <span
-                    className="skill matched"
-                    key={skill}
-                  >
-                    {skill}
-                  </span>
-                ))
-              ) : (
-                <p>No matching skills detected.</p>
-              )}
+        </form>
+        {error && <p className="error" role="alert">{error}</p>}
+        {result && !showResults && <button className="secondary reopen" onClick={() => setShowResults(true)}><Search /> View matching results</button>}
+      </div>
+      {result && showResults && (
+        <dialog ref={dialogRef} className="report" aria-labelledby="report-title"
+          onCancel={() => setShowResults(false)}
+          onClick={event => { if (event.target === event.currentTarget) setShowResults(false); }}>
+          <div className="report-inner">
+            <header className="report-heading">
+              <div><span className="status"><CheckCircle2 /> Analysis complete</span>
+                <h2 id="report-title">Your matching results</h2></div>
+              <button className="close" autoFocus aria-label="Close matching results" onClick={() => setShowResults(false)}><X /></button>
+            </header>
+            <p className="report-source">{report.job_name} · {result.resume_name}</p>
+            {delta && <section className="comparison"><h3>Version comparison</h3>
+              <p>Similarity change <strong>{delta.score} percentage points</strong></p>
+              <p>Gained skills · {delta.gained}</p><p>Lost skills · {delta.lost}</p>
+              <div className="version-buttons">{["Original", "Revised"].map((name, index) =>
+                <button key={name} className="secondary" aria-pressed={viewRevision === Boolean(index)}
+                  onClick={() => { setViewRevision(Boolean(index)); setCopyStatus(""); }}>{name}</button>)}</div>
+            </section>}
+            <div className="metrics">
+              <section className="metric similarity"><h3>Text similarity</h3>
+                <strong>{score.toFixed(2)}<small>%</small></strong>
+                <div className="meter" aria-hidden="true"><i style={{width: Math.min(100, Math.max(0, score)) + "%"}} /></div>
+                <p>Wording overlap across both documents</p>
+              </section>
+              <section className="metric coverage"><h3>Skill coverage</h3>
+                <strong>{matched.length}<small> / {total}</small></strong>
+                <div className="meter" aria-hidden="true"><i style={{width: (total ? 100 * matched.length / total : 0) + "%"}} /></div>
+                <p>{total ? "Detected job skills found in your resume" : "No supported skills detected in this job description"}</p>
+              </section>
             </div>
-
-            <div className="skill-card">
-              <h3>Skills to Improve</h3>
-
-              {result.missing_skills?.length ? (
-                result.missing_skills.map((skill) => (
-                  <span
-                    className="skill missing"
-                    key={skill}
-                  >
-                    {skill}
-                  </span>
-                ))
-              ) : (
-                <p>
-                  No missing skills from the supported skills
-                  list were detected.
-                </p>
-              )}
+            <div className="skill-grid">
+              <section><h3>Matched skills</h3>{matched.length ? <div className="evidence-list">{matched.map(skill => <details key={skill}><summary>{skill}</summary>
+                <blockquote>{result.evidence?.[skill] || "No excerpt available."}</blockquote></details>)}</div> : <p>No matched skills detected.</p>}</section>
+              <section><h3>Missing skills</h3>{missing.length ? <ul className="missing">{missing.map(skill => <li key={skill}>{skill}</li>)}</ul> : <p>{total ? "All detected job skills appear in your resume." : "No supported job skills to compare."}</p>}</section>
             </div>
+            {result.recommendations?.length > 0 && <section className="suggestions">
+              <h3>Resume recommendations</h3>
+              <p>Start with skills you can demonstrate through a project or experience.</p>
+              {result.recommendations.map(item => <details key={item.skill}>
+                <summary>{item.skill}<span>{item.section}</span></summary>
+                <div className="guidance"><p>{item.suggestion}</p><p>{item.example}</p>
+                  <button className="secondary" onClick={() => copySuggestion(item)}><Copy /> Copy suggestion</button></div>
+              </details>)}
+
+            </section>}
+            <footer><CheckCircle2 /> Analysis saved · Record #{report.id}
+              <button className="secondary" onClick={() => { if (!printReport(report)) setCopyStatus("Allow pop-ups to print the report."); }}>Print / save PDF</button></footer>
+            <p role="status">{copyStatus}</p>
           </div>
-
-          {/* Resume recommendations */}
-          <div className="recommendations-panel">
-            <h3>How to Improve Your Resume</h3>
-
-            <p className="recommendations-intro">
-              Suggestions based on skills mentioned in the job
-              description but not detected in your resume.
-              Include skills and experience only when you can
-              honestly demonstrate them.
-            </p>
-
-            {result.recommendations?.length > 0 ? (
-              <div className="recommendations-list">
-                {result.recommendations.map((item) => (
-                  <article
-                    className="recommendation-card"
-                    key={item.skill}
-                  >
-                    <div className="recommendation-heading">
-                      <h4>{item.skill}</h4>
-
-                      <span className="recommendation-section">
-                        {item.section}
-                      </span>
-                    </div>
-
-                    <p>{item.suggestion}</p>
-
-                    <div className="suggested-wording">
-                      <strong>Resume wording guidance</strong>
-                      <p>{item.example}</p>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="upload-button"
-                      onClick={() => copySuggestion(item)}
-                    >
-                      Copy suggestion
-                    </button>
-                  </article>
-                ))}
-              </div>
-            ) : (
-              <p>
-                No missing skills from the supported skills
-                list were detected. Review the job description
-                manually for other requirements.
-              </p>
-            )}
-          </div>
-
-          <p className="record-id">
-            Analysis saved · Record ID: {result.id}
-          </p>
-          </section>
-        </div>
+        </dialog>
       )}
-
-      <footer>
-        Built with React, FastAPI and MySQL
-      </footer>
     </main>
   );
 }
