@@ -12,6 +12,10 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is missing from .env")
 
+# Render supplies a PostgreSQL URL without an explicit SQLAlchemy driver.
+if DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.split("://", 1)[1]
+
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True

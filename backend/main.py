@@ -7,6 +7,7 @@ from pypdf import PdfReader
 from io import BytesIO
 
 import json
+import os
 from fastapi import Depends
 from sqlalchemy.orm import Session
 from accounts import database, optional_user, required_user, router
@@ -27,7 +28,8 @@ app.include_router(router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[origin.strip().rstrip("/") for origin in
+                   os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

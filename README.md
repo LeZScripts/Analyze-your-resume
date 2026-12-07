@@ -232,3 +232,9 @@ Select **Compare two resume versions** to analyze an original and a revised PDF 
 Use **Print / save PDF** to open a print-friendly report. Select **Save as PDF** in the browser print dialog. A comparison export includes both versions.
 
 Open **Sign in for private history** and choose **New account** before running analyses you want to reopen or delete. Sessions last up to one day. Guest analyses and records created before accounts were added have no owner and cannot be retrieved through history. The backend creates separate account, session and history tables alongside the existing results table.
+
+## Hosted deployment
+
+Import this repository into Vercel with the root directory set to `frontend`. On Render, create a Blueprint from the same repository and branch. Set `FRONTEND_ORIGINS` in the Blueprint to the exact HTTPS origin assigned to the Vercel project. The Blueprint creates a free Python web service and a free PostgreSQL database for the demo. Free Render PostgreSQL databases expire after 30 days. Local development continues to use the existing database configuration.
+
+Set `VITE_API_BASE_URL` for the Vercel production environment to the Render web service's HTTPS URL and redeploy the frontend. Open the Render URL to check the API status, then upload one of the demo pairs on Vercel. For a custom frontend domain, add its exact origin to the comma-separated `FRONTEND_ORIGINS` on Render.
