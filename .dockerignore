@@ -1,0 +1,10 @@
+.git
+**/.env*
+**/node_modules
+**/dist
+**/venv
+**/.venv
+**/__pycache__
+**/*.pem
+**/*.key
+demo-pdfs

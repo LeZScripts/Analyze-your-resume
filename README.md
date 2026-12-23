@@ -1,6 +1,36 @@
-# AI Resume Matcher
-**Note:** This README was created with the help of AI tools.
-***
+# AI Resume Intelligence & Job Matching System
+
+## Run with Docker Compose
+
+From the repository root, create a private .env once for a new MySQL volume.
+Keep it safe. Existing databases retain their original credentials.
+
+```bash
+(umask 077; set -C; printf 'MYSQL_PASSWORD=%s\nMYSQL_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
+docker compose up --build -d --wait
+curl -fsS http://127.0.0.1:8000/api/health
+```
+
+Open [the app](http://127.0.0.1:8000) or [API docs](http://127.0.0.1:8000/api/docs).
+Try the Asha resume with the backend JD in demo-pdfs. The match endpoint
+returns resume_skills and job_skills in addition to shared and missing skills.
+Each PDF can be up to 5 MiB. Each analysis text field accepts 16,000 characters.
+
+The image bundles React and FastAPI. MySQL 8.4 runs on the private Compose
+network and saves its data in a named volume. This starts a separate database
+without migrating existing data. Use `docker compose down` to stop the stack
+and keep the data. Avoid -v unless you intend to delete the volume.
+
+## Automated checks and image delivery
+
+GitHub Actions runs the Python tests on SQLite, builds the Docker image,
+starts Compose, checks the UI and API, and queries MySQL to verify persistence.
+Successful pushes produce a compressed Docker image artifact for seven days.
+Extract the artifact and run `docker load -i resume-matcher.tar.gz`, then
+use `APP_TAG=<full-commit-sha> docker compose up --no-build -d --wait`
+with the matching Compose file and local credentials. No automatic deployment.
+
+## Project overview
 
 AI Resume Matcher is a small web app that compares a resume with a job description. Upload a resume PDF and upload or paste the job description, and the app extracts their text, calculates a similarity score, checks for supported skills, and gives suggestions for skills that were not found in the resume.
 

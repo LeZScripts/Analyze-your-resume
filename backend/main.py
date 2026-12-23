@@ -16,7 +16,8 @@ from models import MatchResult, SavedAnalysis
 
 Base.metadata.create_all(bind=engine)
 
-import traceback
+from sqlalchemy import text as sql_text
+from sqlalchemy.exc import SQLAlchemyError
 
 app = FastAPI(
     title="AI Resume Intelligence & Job Matching System",
@@ -36,6 +37,15 @@ app.add_middleware(
 )
 
 
+@app.get("/health")
+def health(db: Session = Depends(database)):
+    try:
+        db.execute(sql_text("SELECT 1"))
+    except SQLAlchemyError as error:
+        raise HTTPException(503, "Database unavailable") from error
+    return {"status": "ok"}
+
+
 @app.get("/")
 def home():
     return {
@@ -52,7 +62,10 @@ async def upload_resume(file: UploadFile = File(...)):
         )
 
     try:
-        content = await file.read()
+        limit = 5 * 1024 * 1024
+        content = await file.read(limit + 1)
+        if len(content) > limit:
+            raise HTTPException(413, "PDF exceeds 5 MiB.")
 
         if not content:
             raise HTTPException(
@@ -86,19 +99,18 @@ async def upload_resume(file: UploadFile = File(...)):
 
     except HTTPException:
         raise
-    except Exception:
-        traceback.print_exc()
-        raise
+    except Exception as error:
+        raise HTTPException(400, "Could not read this PDF.") from error
         
     finally:
         await file.close()
 
 
 class MatchRequest(BaseModel):
-    resume_text: str = Field(min_length=1)
-    job_description: str = Field(min_length=1)
+    resume_text: str = Field(min_length=1, max_length=16000)
+    job_description: str = Field(min_length=1, max_length=16000)
 
-    revision_text: str | None = Field(default=None, min_length=1)
+    revision_text: str | None = Field(default=None, min_length=1, max_length=16000)
     resume_name: str = Field(default="Resume", max_length=255)
     revision_name: str = Field(default="Revised resume", max_length=255)
     job_name: str = Field(default="Job description", max_length=255)
