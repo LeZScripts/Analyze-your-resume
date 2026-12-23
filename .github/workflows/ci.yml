@@ -1,0 +1,47 @@
+name: Test and build resume matcher
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      APP_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test NLP, PDF parsing, accounts and API
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements-test.txt
+          python -m unittest discover -s tests -v
+      - name: Generate temporary MySQL credentials
+        run: |
+          echo "MYSQL_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+      - name: Start Compose and wait for readiness
+        run: docker compose up --build -d --wait --wait-timeout 240
+      - name: Verify frontend, API and MySQL persistence
+        run: |
+          curl -fsS http://127.0.0.1:8000/ | grep 'id="root"'
+          curl -fsS http://127.0.0.1:8000/api/health
+          curl -fsS http://127.0.0.1:8000/api/match-resume \
+            -H 'Content-Type: application/json' \
+            -d '{"resume_text":"Python FastAPI","job_description":"Python Docker"}' \
+            | jq -e '.matched_skills == ["python"] and .missing_skills == ["docker"]'
+          echo "SELECT COUNT(*) FROM match_results WHERE resume_text='Python FastAPI' AND job_description='Python Docker' AND match_score > 0;" \
+            | docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -umatcher matcher' | grep -x 1
+      - name: Package the tested image
+        if: github.event_name == 'push'
+        run: docker save "resume-matcher:$APP_TAG" | gzip > resume-matcher.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: resume-matcher-${{ github.sha }}
+          path: resume-matcher.tar.gz
+          retention-days: 7
+      - if: always()
+        run: docker compose down -v
