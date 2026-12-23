@@ -10,7 +10,8 @@ SKILLS = [
     "html", "css", "machine learning", "scikit-learn",
     "pandas", "numpy", "nlp", "rest api", "linux",
     "ci/cd", "tensorflow", "pytorch", "pytest",
-    "jwt", "tailwind css", "typescript", "kubernetes"
+    "jwt", "tailwind css", "typescript", "kubernetes",
+    "github actions", "docker compose", "ec2", "sqlalchemy"
 ]
 
 # General suggestions for skills that appear in a job description.
@@ -52,6 +53,9 @@ SUGGESTIONS = {
 
 
 SKILL_ALIASES = {
+    "nlp": ("natural language processing",),
+    "aws": ("amazon web services",),
+    "docker compose": ("docker-compose",),
     "node.js": ("nodejs", "node js"),
     "react": ("reactjs", "react.js"),
     "scikit-learn": ("sklearn", "scikit learn"),
@@ -96,10 +100,6 @@ def match_resume(resume_text, job_description):
     resume_skills = set(extract_skills(resume_text))
     job_skills = set(extract_skills(job_description))
 
-    print("Resume characters:", len(resume_text))
-    print("JD characters:", len(job_description))
-    print("Resume skills:", sorted(resume_skills))
-    print("JD skills:", sorted(job_skills))
 
     matched_skills = sorted(resume_skills & job_skills)
     missing_skills = sorted(job_skills - resume_skills)
@@ -130,6 +130,8 @@ def match_resume(resume_text, job_description):
         })
 
     return {
+        "resume_skills": sorted(resume_skills),
+        "job_skills": sorted(job_skills),
         "match_score": round(float(score), 2),
         "matched_skills": matched_skills,
         "evidence": evidence,
