@@ -44,6 +44,41 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.client.aclose)
 
+    async def test_health(self):
+        response = await self.client.get("/health")
+        self.assertEqual(response.json(), {"status": "ok"})
+
+    async def test_sample_pdf_match(self):
+        folder = Path(__file__).resolve().parents[2] / "demo-pdfs"
+
+        async def extract(name):
+            response = await self.client.post("/upload-resume", files={
+                "file": (name, (folder / name).read_bytes(), "application/pdf")
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["extracted_text"]
+
+        response = await self.client.post("/match-resume", json={
+            "resume_text": await extract("01_Backend_Asha_Resume.pdf"),
+            "job_description": await extract("01_Backend_JD.pdf"),
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["matched_skills"])
+        self.assertGreater(response.json()["match_score"], 0)
+
+    async def test_pipeline_skills(self):
+        response = await self.client.post("/match-resume", json={
+            "resume_text": "Natural language processing, Docker-Compose, GitHub Actions.",
+            "job_description": "NLP Docker Compose GitHub Actions AWS EC2"})
+        self.assertIn("github actions", response.json()["resume_skills"])
+        self.assertIn("docker compose", response.json()["matched_skills"])
+        self.assertEqual(response.json()["missing_skills"], ["aws", "ec2"])
+
+    async def test_invalid_pdf(self):
+        for content, status in [(b"broken", 400), (b"x" * 5242881, 413)]:
+            response = await self.client.post("/upload-resume", files={"file": ("resume.pdf", content)})
+            self.assertEqual(response.status_code, status)
+
     async def test_empty_pdf_returns_clear_error(self):
         response = await self.client.post(
             "/upload-resume", files={"file": ("resume.pdf", b"", "application/pdf")}
